@@ -1,0 +1,330 @@
+{
+  "info": {
+    "_postman_id": "9f6b4b80-7b1a-4c3f-a8c4-98d4b7c2d001",
+    "name": "Hotel Offer Orchestrator",
+    "description": "API test collection for the Hotel Offer Orchestrator (Express, Temporal.io, and Redis Sorted Sets).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Valid City with Overlapping Hotels (Delhi)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Response is a non-empty deduplicated array', function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.be.an('array').that.is.not.empty;",
+              "    const names = body.map(h => h.name.toLowerCase());",
+              "    pm.expect(new Set(names).size).to.equal(names.length);",
+              "    const holtin = body.find(h => h.name === 'Holtin');",
+              "    pm.expect(holtin).to.exist;",
+              "    pm.expect(holtin.price).to.equal(5340);",
+              "    pm.expect(holtin.supplier).to.equal('Supplier B');",
+              "    const radison = body.find(h => h.name === 'Radison');",
+              "    pm.expect(radison).to.exist;",
+              "    pm.expect(radison.price).to.equal(5900);",
+              "    pm.expect(radison.supplier).to.equal('Supplier A');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/hotels?city=delhi",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "hotels"],
+          "query": [
+            {
+              "key": "city",
+              "value": "delhi"
+            }
+          ]
+        },
+        "description": "Fetches aggregated, deduplicated hotel offers for Delhi via Temporal orchestration and caches them in Redis."
+      }
+    },
+    {
+      "name": "2. Price-Filtered Query (Delhi 5000-6000)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('All returned hotels are within [5000, 6000]', function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.be.an('array').that.is.not.empty;",
+              "    body.forEach(hotel => {",
+              "        pm.expect(hotel.price).to.be.at.least(5000);",
+              "        pm.expect(hotel.price).to.be.at.most(6000);",
+              "        pm.expect(hotel).to.have.all.keys('name', 'price', 'supplier', 'commissionPct');",
+              "    });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/hotels?city=delhi&minPrice=5000&maxPrice=6000",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "hotels"],
+          "query": [
+            {
+              "key": "city",
+              "value": "delhi"
+            },
+            {
+              "key": "minPrice",
+              "value": "5000"
+            },
+            {
+              "key": "maxPrice",
+              "value": "6000"
+            }
+          ]
+        },
+        "description": "Filters Delhi hotel offers directly in Redis using ZRANGEBYSCORE between 5000 and 6000."
+      }
+    },
+    {
+      "name": "3. City with No Results (Unknown)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Returns empty array for unknown city', function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.be.an('array').that.is.empty;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/hotels?city=unknown",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "hotels"],
+          "query": [
+            {
+              "key": "city",
+              "value": "unknown"
+            }
+          ]
+        },
+        "description": "Queries a city with no matching offers in either supplier and expects an empty JSON array."
+      }
+    },
+    {
+      "name": "4. Health Check",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200 when all dependencies are up', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Health payload contains all 4 components', function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.status).to.equal('ok');",
+              "    pm.expect(body.components).to.have.all.keys('supplierA', 'supplierB', 'redis', 'temporal');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["health"]
+        },
+        "description": "Actively probes Supplier A, Supplier B, Redis, and Temporal connectivity."
+      }
+    },
+    {
+      "name": "5. Simulated Single-Supplier Outage Scenario",
+      "description": "Demonstrates graceful degradation when Supplier A fails while Supplier B remains healthy.",
+      "item": [
+        {
+          "name": "5a. Simulate Supplier A Down",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Supplier A is marked down', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.equal('down');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"down\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/mock/supplier/supplierA/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["mock", "supplier", "supplierA", "status"]
+            }
+          }
+        },
+        {
+          "name": "5b. Verify Degraded Health Check (503)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 503 when Supplier A is down', function () {",
+                  "    pm.response.to.have.status(503);",
+                  "});",
+                  "pm.test('Supplier A is reported down and Supplier B is up', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.equal('degraded');",
+                  "    pm.expect(body.components.supplierA.status).to.equal('down');",
+                  "    pm.expect(body.components.supplierB.status).to.equal('up');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "5c. Fetch Delhi Hotels with Supplier A Down",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 via graceful fallback', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('All offers come from Supplier B only', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body).to.be.an('array').that.is.not.empty;",
+                  "    body.forEach(hotel => {",
+                  "        pm.expect(hotel.supplier).to.equal('Supplier B');",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/hotels?city=delhi",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "hotels"],
+              "query": [
+                {
+                  "key": "city",
+                  "value": "delhi"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "5d. Restore Supplier A Up",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Supplier A is restored to up', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.equal('up');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"down\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/mock/supplier/supplierA/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["mock", "supplier", "supplierA", "status"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
